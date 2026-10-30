@@ -87,9 +87,21 @@ export function planEntriesForTiles(
 }
 
 /**
- * The title CTO will give the new page: unique non-empty labels in the order
- * given, as `A` (one) or `A…Z` (first…last, Unicode ellipsis), falling back to
- * `sheetCount` when nothing is labeled. Mirrors CTO's `siteSheetTitle`.
+ * A label as it goes into the site sheet's name: its sheet number when it leads with one
+ * ("C5.1 — PRECISE GRADING PLAN" → "C5.1"), the whole label otherwise. Mirrors CTO's
+ * `sheetNumberLabel` (Oct 30 2026).
+ */
+export function sheetNumberLabel(label: string): string {
+  const trimmed = label.trim();
+  const match = trimmed.match(/^([A-Z]{0,4}[-.]?\d[\w.-]*)\s+[—–-]\s+\S/i);
+  return match ? match[1] : trimmed;
+}
+
+/**
+ * The title CTO will give the new page: unique non-empty labels (sheet numbers
+ * where they have them) in the order given, as `A` (one) or `A…Z` (first…last,
+ * Unicode ellipsis), falling back to `sheetCount` when nothing is labeled.
+ * Mirrors CTO's `siteSheetTitle`.
  */
 export function siteSheetTitlePreview(
   labels: readonly (string | null | undefined)[],
@@ -98,7 +110,7 @@ export function siteSheetTitlePreview(
   const seen = new Set<string>();
   const ordered: string[] = [];
   for (const raw of labels) {
-    const label = typeof raw === "string" ? raw.trim() : "";
+    const label = typeof raw === "string" ? sheetNumberLabel(raw) : "";
     if (label === "" || seen.has(label)) continue;
     seen.add(label);
     ordered.push(label);

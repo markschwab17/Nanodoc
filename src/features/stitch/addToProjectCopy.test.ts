@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   planEntriesForTiles,
   siteSheetTitlePreview,
+  sheetNumberLabel,
   hiddenPagesSentence,
   autoAlignExplanation,
   AUTO_ALIGN_CHECKING,
@@ -361,5 +362,15 @@ describe("step 3 coach-mark copy", () => {
     expect(TRIM_COACH_BODY).not.toMatch(/eraser|toggle/i);
     // Trim is a two-part tool; the coach mark has to name the AI half.
     expect(TRIM_COACH_BODY).toContain("Auto-detect");
+  });
+});
+
+describe("site sheet name uses sheet numbers (Oct 30 2026, mirrors CTO)", () => {
+  it("shortens a number — title label to its number", () => {
+    expect(sheetNumberLabel("C5.1 — PRECISE GRADING PLAN")).toBe("C5.1");
+    expect(sheetNumberLabel("PRECISE GRADING PLAN")).toBe("PRECISE GRADING PLAN");
+  });
+  it("previews the same short name CTO saves", () => {
+    expect(siteSheetTitlePreview(["C5.1 — PRECISE GRADING PLAN", "C5.2 — PRECISE GRADING PLAN"], 2)).toBe("Site sheet — C5.1…C5.2");
   });
 });
