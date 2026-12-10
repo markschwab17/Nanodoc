@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useSpecExtractionStore } from "@/shared/stores/specExtractionStore";
 import { useConversationStore } from "@/shared/stores/conversationStore";
-import { usePDFStore } from "@/shared/stores/pdfStore";
+import { usePDFStore, withoutMarkingModified } from "@/shared/stores/pdfStore";
 import { useCiviltakeoffContextStore } from "@/shared/stores/civiltakeoffContextStore";
 import { useNotificationStore } from "@/shared/stores/notificationStore";
 import { parseCiviltakeoffViewParams } from "@/shared/civiltakeoffViewParams";
@@ -861,7 +861,7 @@ export function SpecExtractionPanel() {
     // Invalidate memoized geo quads cache on data change
     geoQuadsCacheRef.current = new Map();
     if (geotechnicalSummary?.length) {
-      syncGeotechnicalHighlightAnnotations(geotechnicalSummary);
+      withoutMarkingModified(() => syncGeotechnicalHighlightAnnotations(geotechnicalSummary));
     }
     // Build highlights by searching for quote_text on each page (AI bbox is unreliable)
     const specOnlyHighlights = buildSpecHighlightsFromQuotes(visibleSpecsNow, currentDocument);

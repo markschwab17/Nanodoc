@@ -5,7 +5,7 @@
  */
 
 import { beforeEach, describe, expect, it } from "vitest";
-import { usePDFStore } from "./pdfStore";
+import { usePDFStore, withoutMarkingModified } from "./pdfStore";
 import { useUndoRedoStore } from "./undoRedoStore";
 import { useTabStore } from "./tabStore";
 import { wrapAnnotationOperation, wrapAnnotationUpdate } from "./undoHelpers";
@@ -168,5 +168,30 @@ describe("history bounds", () => {
       );
     }
     expect(useUndoRedoStore.getState().history.length).toBe(max);
+  });
+});
+
+describe("withoutMarkingModified", () => {
+  const openTab = () =>
+    useTabStore.setState({
+      tabs: [{ id: "t1", documentId: DOC_ID, name: "x.pdf", isModified: false, lastSaved: null, order: 0 }],
+      activeTabId: "t1",
+    });
+
+  it("leaves a document clean when the app adds its own marks on opening", () => {
+    openTab();
+    withoutMarkingModified(() => {
+      usePDFStore.getState().addAnnotation(DOC_ID, makeAnnotation("a1"));
+      usePDFStore.getState().updateAnnotation(DOC_ID, "a1", { opacity: 0.2 });
+    });
+    expect(annotations().map((a) => a.id)).toEqual(["a1"]);
+    expect(useTabStore.getState().tabs[0].isModified).toBe(false);
+  });
+
+  it("still marks the person's own edit, also after one of those failed", () => {
+    openTab();
+    expect(() => withoutMarkingModified(() => { throw new Error("no page"); })).toThrow("no page");
+    usePDFStore.getState().addAnnotation(DOC_ID, makeAnnotation("a2"));
+    expect(useTabStore.getState().tabs[0].isModified).toBe(true);
   });
 });

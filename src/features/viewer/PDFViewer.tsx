@@ -37,6 +37,9 @@ import { StatusBar } from "./StatusBar";
 import type { Annotation } from "@/core/pdf/types";
 import { useSpecExtractionStore } from "@/shared/stores/specExtractionStore";
 
+/** Space between pages in read mode, in screen px. */
+const READ_MODE_PAGE_GAP = 8;
+
 export function PDFViewer() {
   // Use individual selectors to avoid re-rendering when unrelated state (e.g. annotations) changes.
   // Without selectors, adding a highlight triggers a full PDFViewer re-render which can
@@ -317,7 +320,7 @@ export function PDFViewer() {
     }
     
     const container = scrollContainerRef.current;
-    const pageGap = 1;
+    const pageGap = READ_MODE_PAGE_GAP;
     
     // Use zoomLevel and baseFitScale for positioning
     // Calculate zoom factor relative to baseFitScale
@@ -453,13 +456,53 @@ export function PDFViewer() {
     }
   }, [readMode, currentDocument, zoomLevel, baseFitScale]);
   
+  const scrollToPageRef = useRef(scrollToPage);
+  scrollToPageRef.current = scrollToPage;
+  const stopHoldingRef = useRef<(() => void) | null>(null);
+
+  // A jump made while the document is still being fitted to the panel is aimed at the old page
+  // sizes: the pages then grow and the view is left several pages short. Keep the page in place
+  // until the sizes settle, or until the person scrolls, zooms or goes somewhere else.
+  const holdPage = useCallback((pageNumber: number) => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    // A jump to a quote keeps its own place, which can be on another page than the link named.
+    if (Date.now() - lastScrollToSpecAtRef.current < 4000) return;
+    stopHoldingRef.current?.();
+    const aimedAt = { height: container.scrollHeight };
+    let height = aimedAt.height;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const gestures = ["wheel", "pointerdown", "touchstart", "keydown"] as const;
+    const stop = () => {
+      if (timer) clearInterval(timer);
+      gestures.forEach((g) => window.removeEventListener(g, stop, true));
+      if (stopHoldingRef.current === stop) stopHoldingRef.current = null;
+    };
+    stopHoldingRef.current = stop;
+    gestures.forEach((g) => window.addEventListener(g, stop, true));
+    const started = Date.now();
+    timer = setInterval(() => {
+      const now = container.scrollHeight;
+      const settled = now === height;
+      height = now;
+      if (settled && now !== aimedAt.height) {
+        aimedAt.height = now;
+        scrollToPageRef.current(pageNumber, true, undefined, true, "instant");
+      }
+      if (Date.now() - started > 3000) stop();
+    }, 100);
+  }, []);
+  useEffect(() => () => stopHoldingRef.current?.(), [currentDocument, readMode]);
+
   // Handle scroll-to-spec events
   useEffect(() => {
     const handleScrollToSpec = (event: Event) => {
-      const customEvent = event as CustomEvent<{ page: number; bbox?: number[]; specId?: string; quote?: string; fieldId?: string }>;
-      const { page: requestedPage, bbox, specId, quote, fieldId } = customEvent.detail;
+      const customEvent = event as CustomEvent<{ page: number; bbox?: number[]; specId?: string; quote?: string; fieldId?: string; find?: string[] }>;
+      const { page: requestedPage, bbox, specId, quote, fieldId, find } = customEvent.detail;
 
       if (!currentDocument) return;
+      stopHoldingRef.current?.();
+      targetPageOnReadModeEntryRef.current = null;
 
       const documentId = currentDocument.getId();
 
@@ -849,8 +892,28 @@ export function PDFViewer() {
         }
       };
 
+      // The text exactly as given: the lines of its first appearance on the page.
+      const searchExact = (text: string, targetPage: number): number[][] | null => {
+        const wanted = normalizeForSearch(text);
+        if (!wanted || targetPage < 0 || targetPage >= currentDocument.getPageCount()) return null;
+        try {
+          const height = currentDocument.getPageMetadata(targetPage)?.height || 792;
+          const hit = currentDocument.getMupdfDocument().loadPage(targetPage).search(wanted, 1)?.[0] as unknown as number[] | number[][] | undefined;
+          if (!hit || hit.length === 0) return null;
+          const quads = (typeof hit[0] === "number" ? [hit] : hit) as number[][];
+          return quads.map((q) => [q[0], height - q[1], q[2], height - q[3], q[4], height - q[5], q[6], height - q[7]]);
+        } catch {
+          return null;
+        }
+      };
+
       // Search for quote text — try target page first, then nearby pages (±3) since AI page numbers can be off
       const searchQuoteNearby = (quoteText: string, targetPage: number): { quads: number[][]; foundPage: number } | null => {
+        // The whole quote on a nearby page beats a few of its words on the page asked for.
+        for (const offset of [0, 1, -1, 2, -2, 3, -3]) {
+          const quads = searchExact(quoteText, targetPage + offset);
+          if (quads) return { quads, foundPage: targetPage + offset };
+        }
         const direct = searchQuoteOnPage(quoteText, targetPage);
         if (direct) return { quads: direct, foundPage: targetPage };
         const pageCount = currentDocument.getPageCount();
@@ -877,6 +940,11 @@ export function PDFViewer() {
             console.log("[nanodoc] quote found on different page:", { requested: requestedPage, actual: page });
           }
         }
+      }
+
+      for (const words of precomputedQuoteQuads ? [] : find ?? []) {
+        precomputedQuoteQuads = searchExact(words, page);
+        if (precomputedQuoteQuads) break;
       }
 
       // Pre-warm render cache for the target page so it appears quickly when we scroll.
@@ -1384,6 +1452,7 @@ export function PDFViewer() {
     const scrollToCurrentPage = () => {
       if (scrollContainerRef.current && pagesContainerRef.current && baseFitScale > 0) {
         scrollToPage(targetPage, true);
+        holdPage(targetPage);
         targetPageOnReadModeEntryRef.current = null; // Clear after scrolling
       }
     };
@@ -1430,7 +1499,7 @@ export function PDFViewer() {
       if (rafId2 !== null) cancelAnimationFrame(rafId2);
       if (scrollTimeoutId) clearTimeout(scrollTimeoutId);
     };
-  }, [readMode, currentPage, currentDocument, baseFitScale, scrollToPage]);
+  }, [readMode, currentPage, currentDocument, baseFitScale, scrollToPage, holdPage]);
 
   // Listen for page changes from thumbnail clicks (external actions)
   // Only scroll if the change didn't come from user scrolling
@@ -1475,18 +1544,21 @@ export function PDFViewer() {
           setBaseFitScale(calculatedScale);
           // Wait for state update and page rendering
           setTimeout(() => {
-            scrollToPage(currentPage, true);
+            scrollToPageRef.current(currentPage, true);
+            holdPage(currentPage);
           }, 50);
         } else {
           // Still wait a bit to ensure page is rendered
           setTimeout(() => {
-            scrollToPage(currentPage, true);
+            scrollToPageRef.current(currentPage, true);
+            holdPage(currentPage);
           }, 50);
         }
       } else {
         // Fallback: try scrolling anyway after a delay
         setTimeout(() => {
-          scrollToPage(currentPage, true);
+          scrollToPageRef.current(currentPage, true);
+          holdPage(currentPage);
         }, 100);
       }
     };
@@ -1503,7 +1575,7 @@ export function PDFViewer() {
     });
     
     previousPageRef.current = currentPage;
-  }, [currentPage, readMode, scrollToPage, currentDocument, baseFitScale, fitMode, zoomLevel, setFitMode, setZoomLevel]);
+  }, [currentPage, readMode, scrollToPage, holdPage, currentDocument, baseFitScale, fitMode, zoomLevel, setFitMode, setZoomLevel]);
 
   // Fit to page when switching pages in normal mode
   useEffect(() => {
@@ -1940,7 +2012,7 @@ export function PDFViewer() {
                 renderer={renderer}
                 zoomLevel={zoomLevel}
                 baseFitScale={baseFitScale}
-                pageGap={8}
+                pageGap={READ_MODE_PAGE_GAP}
                 bufferPages={(() => {
                   // Buffer pages stay mounted so scrolling back is instant (cache hit).
                   // Worker renders off-thread so more mounted pages don't block the UI.

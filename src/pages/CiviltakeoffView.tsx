@@ -17,7 +17,7 @@ import {
 } from "@/shared/civiltakeoffViewParams";
 import { applyUrlTheme } from "@/shared/urlTheme";
 import { usePDF } from "@/shared/hooks/usePDF";
-import { usePDFStore } from "@/shared/stores/pdfStore";
+import { usePDFStore, withoutMarkingModified } from "@/shared/stores/pdfStore";
 import { useTabStore } from "@/shared/stores/tabStore";
 import { useCiviltakeoffContextStore } from "@/shared/stores/civiltakeoffContextStore";
 import { useNotificationStore } from "@/shared/stores/notificationStore";
@@ -72,6 +72,8 @@ export default function CiviltakeoffView() {
         const detail: Record<string, unknown> = { page };
         if (specId) detail.specId = specId;
         if (quote) detail.quote = quote;
+        // Words to look for on that page only (a table cell, say): unlike a quote they never move the page.
+        if (Array.isArray(data.find)) detail.find = data.find.filter((f: unknown) => typeof f === "string" && f.trim());
         window.dispatchEvent(
           new CustomEvent("scroll-to-spec", { detail })
         );
@@ -280,6 +282,10 @@ export default function CiviltakeoffView() {
             new CustomEvent("scroll-to-spec", { detail })
           );
         }
+        // From here on the host can turn pages with nanodoc-goto-page instead of opening the link again.
+        // `turn` is the host's own number for this link, so it can tell an earlier page in the frame.
+        const turn = new URLSearchParams(location.search).get("turn");
+        (window.parent ?? window).postMessage({ type: "nanodoc-document-loaded", turn }, params.api_origin?.replace(/\/+$/, "") || "*");
 
         // E-sign mode setup
         if (params.mode === "esign_prepare" && params.envelope_id) {
@@ -328,7 +334,7 @@ export default function CiviltakeoffView() {
                 if (doc) {
                   const docId = doc.getId();
                   for (const field of sessionData.fieldPlacements) {
-                    usePDFStore.getState().addAnnotation(docId, {
+                    withoutMarkingModified(() => usePDFStore.getState().addAnnotation(docId, {
                       id: field.id,
                       type: "signatureField",
                       pageNumber: field.page,
@@ -342,7 +348,7 @@ export default function CiviltakeoffView() {
                       signatureFieldLabel: field.label,
                       signatureFieldStatus: "empty",
                       color: "#5070ff",
-                    });
+                    }));
                   }
                 }
               }
@@ -375,7 +381,7 @@ export default function CiviltakeoffView() {
               if (doc && redlineData.annotations) {
                 const docId = doc.getId();
                 for (const ann of redlineData.annotations) {
-                  usePDFStore.getState().addAnnotation(docId, {
+                  withoutMarkingModified(() => usePDFStore.getState().addAnnotation(docId, {
                     id: ann.id,
                     type: ann.type,
                     pageNumber: ann.pageNumber,
@@ -392,7 +398,7 @@ export default function CiviltakeoffView() {
                     redlineSuggestion: ann.redlineSuggestion,
                     redlineSourceId: ann.redlineSourceId,
                     redlineCategory: ann.redlineCategory,
-                  });
+                  }));
                 }
 
                 // Client-side quad resolution: search PDF text for clause positions
@@ -448,7 +454,7 @@ export default function CiviltakeoffView() {
                               }
                             }
                             if (pdfQuads.length > 0) {
-                              usePDFStore.getState().updateAnnotation(docId, annot.id, { quads: pdfQuads });
+                              withoutMarkingModified(() => usePDFStore.getState().updateAnnotation(docId, annot.id, { quads: pdfQuads }));
                             }
                           }
                         } catch (quadErr) {
@@ -487,7 +493,7 @@ export default function CiviltakeoffView() {
               if (doc && highlightData.annotations && highlightData.annotations.length > 0) {
                 const docId = doc.getId();
                 for (const ann of highlightData.annotations) {
-                  usePDFStore.getState().addAnnotation(docId, {
+                  withoutMarkingModified(() => usePDFStore.getState().addAnnotation(docId, {
                     id: ann.id,
                     type: "highlight",
                     pageNumber: ann.pageNumber,
@@ -500,7 +506,7 @@ export default function CiviltakeoffView() {
                     highlightMode: "text",
                     commentContent: ann.commentContent,
                     commentAuthor: ann.commentAuthor || "",
-                  });
+                  }));
                 }
 
                 // Client-side quad resolution for soils highlights
@@ -546,7 +552,7 @@ export default function CiviltakeoffView() {
                               }
                             }
                             if (pdfQuads.length > 0) {
-                              usePDFStore.getState().updateAnnotation(docId, annot.id, { quads: pdfQuads });
+                              withoutMarkingModified(() => usePDFStore.getState().updateAnnotation(docId, annot.id, { quads: pdfQuads }));
                             }
                           }
                         } catch (quadErr) {

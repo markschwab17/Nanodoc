@@ -12,8 +12,25 @@ import { clearTextCache } from "@/core/pdf/PDFTextExtractor";
 import { destroyTiledRenderer } from "@/core/pdf/tiles/tiledRendererRegistry";
 import { useTabStore } from "./tabStore";
 
+let restoring = 0;
+
+/**
+ * Run `fn` without its store changes counting as the person's edits. For marks the app puts on a
+ * document itself when it opens (stored highlights, redlines, sign-here fields): a document that
+ * was only opened has nothing to save or recover. `fn` must be synchronous.
+ */
+export function withoutMarkingModified(fn: () => void) {
+  restoring++;
+  try {
+    fn();
+  } finally {
+    restoring--;
+  }
+}
+
 /** Mark the tab for a document as modified (unsaved changes). */
 function markDocumentModified(documentId: string) {
+  if (restoring > 0) return;
   const tab = useTabStore.getState().getTabByDocumentId(documentId);
   if (tab) useTabStore.getState().setTabModified(tab.id, true);
 }
